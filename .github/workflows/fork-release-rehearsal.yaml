@@ -1,0 +1,93 @@
+name: Fork-only end-to-end release rehearsal
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: write
+
+concurrency:
+  group: fork-release-rehearsal-v0.0.0-rc.1
+  cancel-in-progress: false
+
+env:
+  TEST_VERSION: v0.0.0-rc.1
+  TEST_REPOSITORY: tsisodia10/llm-d-batch-gateway
+
+jobs:
+  rehearse:
+    name: Plan, dispatch, and verify Batch Gateway
+    runs-on: ubuntu-latest
+    timeout-minutes: 70
+    steps:
+      - name: Enforce fork-only safety boundary
+        env:
+          EXPECTED_REPOSITORY: tsisodia10/llm-d-batch-gateway
+        run: |
+          test "$GITHUB_REPOSITORY" = "$EXPECTED_REPOSITORY"
+          test "$GITHUB_REF_NAME" = 'main'
+          test "$TEST_VERSION" = 'v0.0.0-rc.1'
+
+      - name: Checkout fork rehearsal harness
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Checkout reviewed infra prototype
+        uses: actions/checkout@v7
+        with:
+          repository: tsisodia10/llm-d-infra
+          ref: release-control-plane-safeguards
+          path: release-control/infra
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: '3.11'
+
+      - name: Install planner dependency
+        run: python -m pip install 'PyYAML==6.0.3'
+
+      - name: Build immutable fork-only release plan
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          MANIFEST_SHA: ${{ github.sha }}
+        run: |
+          mkdir -p release-control/output
+          python release-control/infra/scripts/release_plan.py \
+            --manifest release-control/fork-train.yaml \
+            --manifest-sha "$MANIFEST_SHA" \
+            --version "$TEST_VERSION" \
+            --dry-run \
+            --output release-control/output/release-plan.json \
+            --checksum-output release-control/output/release-plan.sha256 \
+            --github-summary "$GITHUB_STEP_SUMMARY"
+
+      - name: Dispatch and verify exact Batch Gateway dry run
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          python release-control/infra/scripts/release_dispatch.py \
+            --plan release-control/output/release-plan.json \
+            --repository "$TEST_REPOSITORY" \
+            --workflow ci-release.yaml \
+            --workflow-ref main \
+            --evidence-dir release-control/output/evidence \
+            --status-output release-control/output/release-status.json \
+            --github-summary "$GITHUB_STEP_SUMMARY" \
+            --timeout-seconds 3300
+
+      - name: Upload complete rehearsal record
+        if: ${{ always() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: fork-release-rehearsal-v0.0.0-rc.1
+          path: |
+            release-control/output/release-plan.json
+            release-control/output/release-plan.sha256
+            release-control/output/release-status.json
+            release-control/output/evidence/
+          if-no-files-found: warn
+          retention-days: 30
