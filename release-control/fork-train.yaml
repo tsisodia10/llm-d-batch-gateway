@@ -1,0 +1,6 @@
+schema_version: 1
+
+# Fork-only rehearsal manifest. This branch never publishes or tags.
+repos:
+  - name: tsisodia10/llm-d-batch-gateway
+    artifacts: [binary, image, chart]
